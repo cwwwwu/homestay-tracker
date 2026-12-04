@@ -2,8 +2,8 @@ name: Track Homestay Every 2 Hours
 
 on:
   schedule:
-    - cron: '0 */2 * * *' # Tự động chạy mỗi 2 tiếng (0h, 2h, 4h, 6h...)
-  workflow_dispatch:      # Cho phép bấm nút chạy thử bằng tay bất cứ lúc nào
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
 
 jobs:
   run-tracker:
@@ -12,12 +12,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
       - name: Install Playwright
         run: |
           npm init -y
           npm install playwright
-          npx playwright install chromium
+          npx playwright install --with-deps chromium
       - name: Run Scraper
         env:
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
