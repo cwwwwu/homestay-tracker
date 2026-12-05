@@ -2,7 +2,9 @@ name: Track Homestay Every 2 Hours
 
 on:
   schedule:
-    - cron: '0 */2 * * *'
+    # Chay phut 17 moi 2 tieng UTC de tranh tac nghen moc :00
+    # Gio VN tuong ung: 07:17, 09:17, 11:17, 13:17, 15:17, 17:17, 19:17, 21:17, 23:17...
+    - cron: '17 */2 * * *'
   workflow_dispatch:
 
 jobs:
@@ -22,8 +24,3 @@ jobs:
         env:
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
         run: node scraper.js
-      - name: Run Scraper May Homestay
-        if: always()
-        env:
-          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
-        run: node scraper_may.js
