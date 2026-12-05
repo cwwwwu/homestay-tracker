@@ -10,64 +10,43 @@ const BRANCHES = [
     keywords: ['mỹ tho - lvp luxury wabi sabi', 'lvp luxury wabi sabi', 'wabi sabi', '78/14'],
     weekendDays: [0, 6], // Thu 7, Chu Nhat
     price2h: { weekday: 299000, weekend: 329000 },
-    rooms: ['Phòng 101', 'Phòng 201', 'Phòng 202', 'Phòng 301', 'Phòng 302']
+    rooms: [
+      { name: 'Phòng 101', pattern: '(?:phòng\\s*|p\\.?\\s*)101(?!\\d|\\.|,|\\/)|(?:^|[\\s\\-·•(])101(?=$|[\\s\\-·•,.)])' },
+      { name: 'Phòng 201', pattern: '(?:phòng\\s*|p\\.?\\s*)201(?!\\d|\\.|,|\\/)|(?:^|[\\s\\-·•(])201(?=$|[\\s\\-·•,.)])' },
+      { name: 'Phòng 202', pattern: '(?:phòng\\s*|p\\.?\\s*)202(?!\\d|\\.|,|\\/)|(?:^|[\\s\\-·•(])202(?=$|[\\s\\-·•,.)])' },
+      { name: 'Phòng 301', pattern: '(?:phòng\\s*|p\\.?\\s*)301(?!\\d|\\.|,|\\/)|(?:^|[\\s\\-·•(])301(?=$|[\\s\\-·•,.)])' },
+      { name: 'Phòng 302', pattern: '(?:phòng\\s*|p\\.?\\s*)302(?!\\d|\\.|,|\\/)|(?:^|[\\s\\-·•(])302(?=$|[\\s\\-·•,.)])' }
+    ]
   },
   {
     name: 'Mỹ Tho - LVP Nature',
     keywords: ['mỹ tho - lvp nature', 'lvp nature', 'nature', '211/1/10'],
     weekendDays: [0, 5, 6], // Thu 6, Thu 7, Chu Nhat
     price2h: { weekday: 259000, weekend: 279000 },
-    rooms: ['Flower', 'Sky']
+    rooms: [
+      { name: 'Flower', pattern: '(?:^|[\\s\\-·•(])(?:phòng\\s+)?flower(?=$|[\\s\\-·•,.)])' },
+      { name: 'Sky', pattern: '(?:^|[\\s\\-·•(])(?:phòng\\s+)?sky(?=$|[\\s\\-·•,.)])' }
+    ]
   },
   {
     name: 'Mỹ Tho - Mỹ Phong',
     keywords: ['mỹ tho - mỹ phong', 'mỹ phong', 'my phong', '401/210'],
     weekendDays: [0, 5, 6], // Thu 6, Thu 7, Chu Nhat
     price2h: { weekday: 279000, weekend: 279000 },
-    rooms: ['Phòng Lá', 'Phòng Mộc', 'Phòng Nắng']
+    rooms: [
+      { name: 'Phòng Lá', pattern: '(?:^|[\\s\\-·•(])(?:phòng\\s+)?lá(?=$|[\\s\\-·•,.)])' },
+      { name: 'Phòng Mộc', pattern: '(?:^|[\\s\\-·•(])(?:phòng\\s+)?mộc(?=$|[\\s\\-·•,.)])' },
+      { name: 'Phòng Nắng', pattern: '(?:^|[\\s\\-·•(])(?:phòng\\s+)?nắng(?=$|[\\s\\-·•,.)])' }
+    ]
   }
 ];
 
-function cleanLower(str) {
-  return (str || '').toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
-function normalizeNoTone(str) {
-  return (str || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function isSameRoom(masterName, visibleName) {
-  // 1. So khop co dau (chong nham "Lá" voi "là", "Mộc" voi "mọc"...)
-  const mTone = cleanLower(masterName).replace(/^phòng\s+/, '');
-  const vTone = cleanLower(visibleName).replace(/^phòng\s+/, '');
-  if (mTone === vTone) return true;
-  const toneRegex = new RegExp(`(?:^|[\\s\\-·•/()])${escapeRegex(mTone)}(?:$|[\\s\\-·•/()])`, 'i');
-  if (toneRegex.test(vTone)) return true;
-
-  // 2. So khop khong dau theo ranh gioi tu
-  const mCore = normalizeNoTone(masterName).replace(/^phong\s+/, '');
-  const vCore = normalizeNoTone(visibleName).replace(/^phong\s+/, '');
-  if (mCore === vCore) return true;
-  const coreRegex = new RegExp(`(?:^|[\\s\\-·•/()])${escapeRegex(mCore)}(?:$|[\\s\\-·•/()])`, 'i');
-  if (coreRegex.test(vCore)) return true;
-
-  // 3. So khop theo ma so phong 3 chu so (101, 201, 202, 301, 302)
-  const mNum = mCore.match(/\b\d{3}\b/);
-  const vNum = vCore.match(/\b\d{3}\b/);
-  if (mNum && vNum && mNum[0] === vNum[0]) return true;
-
-  return false;
+async function clickResolvedTarget(page, target) {
+  if (!target) return null;
+  if (target.type === 'select') return target.label;
+  if (target.alreadyActive) return `Dang chon san: ${target.label}`;
+  await page.mouse.click(target.x, target.y);
+  return target.label;
 }
 
 (async () => {
@@ -93,6 +72,22 @@ function isSameRoom(masterName, visibleName) {
 
     const page = await context.newPage();
 
+    // Ghi nhan API JSON (neu trang goi API lay phong trong) de tien chan doan
+    const apiLogs = [];
+    const ignoreHosts = ['google', 'facebook', 'tiktok', 'clarity', 'hotjar', 'sentry', 'cloudflare'];
+    page.on('response', async (res) => {
+      try {
+        const url = res.url();
+        const ct = (res.headers()['content-type'] || '').toLowerCase();
+        if (ct.includes('application/json') && !ignoreHosts.some(h => url.includes(h))) {
+          const txt = await res.text();
+          if (apiLogs.length < 10) {
+            apiLogs.push(`${res.status()} ${url} -> ${txt.replace(/\s+/g, ' ').substring(0, 180)}`);
+          }
+        }
+      } catch (_) {}
+    });
+
     // Lay thoi gian hien tai theo gio Viet Nam (UTC+7)
     const nowVN = new Date(Date.now() + 7 * 3600 * 1000);
     const thoiGian = nowVN.toISOString().replace('T', ' ').substring(0, 16);
@@ -104,9 +99,10 @@ function isSameRoom(masterName, visibleName) {
       waitUntil: 'domcontentloaded',
       timeout: 60000
     });
-    await page.waitForTimeout(4000);
+    await page.waitForTimeout(4500);
 
     const allRecords = [];
+    let branchesClickedCount = 0;
 
     for (const branch of BRANCHES) {
       const isWeekend = branch.weekendDays.includes(dayOfWeek);
@@ -114,15 +110,31 @@ function isSameRoom(masterName, visibleName) {
 
       console.log(`\n=== ${branch.name} | Gia 2h: ${unitPrice}đ (${isWeekend ? 'Cuoi tuan' : 'Ngay thuong'}) ===`);
 
-      // BUOC 1: Bam chon chi nhanh (tranh bam nham "Tat ca chi nhanh" hoac header/footer)
-      const clickedBranch = await page.evaluate((b) => {
+      // BUOC 1: Chon chi nhanh (ho tro ca <select> lan nut/the bam bang chuot that)
+      const branchTarget = await page.evaluate((b) => {
         const norm = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
         const kws = b.keywords.map(norm);
 
-        const els = [...document.querySelectorAll('button, [role="button"], label, a, div, li')].filter(el => {
+        // Kiem tra <select> chi nhanh truoc
+        for (const sel of document.querySelectorAll('select')) {
+          if (sel.closest('footer, header, nav')) continue;
+          const opt = [...sel.options].find(o => {
+            const nt = norm(o.text);
+            return !nt.includes('tat ca') && kws.some(k => nt.includes(k));
+          });
+          if (opt) {
+            sel.value = opt.value;
+            sel.dispatchEvent(new Event('input', { bubbles: true }));
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            return { type: 'select', label: `select: ${opt.text.trim()}` };
+          }
+        }
+
+        // Tim nut / the chi nhanh kha dung
+        const els = [...document.querySelectorAll('button, [role="button"], label, a, li, div')].filter(el => {
           if (el.closest('footer, header, nav')) return false;
           const r = el.getBoundingClientRect();
-          if (r.width === 0 || r.height === 0) return false;
+          if (r.width < 20 || r.height < 20) return false;
           const t = (el.innerText || '').trim();
           if (!t || t.length > 220) return false;
           const nt = norm(t);
@@ -132,174 +144,256 @@ function isSameRoom(masterName, visibleName) {
 
         if (!els.length) return null;
 
-        // Uu tien nut khop chinh xac nhat, sau do toi phan tu gon nhat
+        // Uu tien button/label/role=button va do dai ngan nhat
         els.sort((a, bEl) => {
-          const na = norm(a.innerText);
-          const nb = norm(bEl.innerText);
-          const exactA = kws.includes(na) ? 0 : 1;
-          const exactB = kws.includes(nb) ? 0 : 1;
-          if (exactA !== exactB) return exactA - exactB;
+          const isInteractive = (el) => ['BUTTON', 'LABEL', 'A'].includes(el.tagName) || el.getAttribute('role') === 'button' || (el.className || '').toString().includes('cursor-pointer');
+          const ia = isInteractive(a) ? 0 : 1;
+          const ib = isInteractive(bEl) ? 0 : 1;
+          if (ia !== ib) return ia - ib;
           return a.innerText.length - bEl.innerText.length;
         });
 
-        els[0].scrollIntoView({ behavior: 'instant', block: 'center' });
-        els[0].click();
-        return els[0].innerText.replace(/\s+/g, ' ').substring(0, 90);
+        const chosen = els[0];
+        chosen.scrollIntoView({ behavior: 'instant', block: 'center' });
+        const rect = chosen.getBoundingClientRect();
+        return {
+          type: 'click',
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+          label: chosen.innerText.replace(/\s+/g, ' ').substring(0, 90)
+        };
       }, branch);
 
+      const clickedBranch = await clickResolvedTarget(page, branchTarget);
+      if (clickedBranch) branchesClickedCount++;
       console.log('1. Chon chi nhanh:', clickedBranch || 'KHONG TIM THAY NUT CHI NHANH');
-      await page.waitForTimeout(2000);
+      await page.waitForTimeout(2200);
 
-      // BUOC 2: Giu ngay mac dinh (hom nay) va chon khung goi "2 giờ" / "Combo 2h"
-      const clickedDuration = await page.evaluate(() => {
+      // BUOC 2: Giu ngay mac dinh (hom nay) va chon khung "2 giờ" / "Combo 2h"
+      const durationTarget = await page.evaluate(() => {
+        const is2h = (t) => /(?:^|\b)(?:combo\s*|gói\s*)?2\s*(?:giờ|gio|h)\b/i.test(t) && !/12\s*(?:giờ|gio|h)|22\s*(?:giờ|gio|h)/i.test(t);
+
+        for (const sel of document.querySelectorAll('select')) {
+          if (sel.closest('footer, header, nav')) continue;
+          const opt = [...sel.options].find(o => is2h(o.text.trim()));
+          if (opt) {
+            sel.value = opt.value;
+            sel.dispatchEvent(new Event('input', { bubbles: true }));
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            return { type: 'select', label: `select: ${opt.text.trim()}` };
+          }
+        }
+
         const els = [...document.querySelectorAll('button, [role="button"], label, div')].filter(el => {
           if (el.closest('footer, header, nav')) return false;
           const r = el.getBoundingClientRect();
-          if (r.width === 0 || r.height === 0) return false;
+          if (r.width < 20 || r.height < 20) return false;
           const t = (el.innerText || '').trim();
-          return t.length <= 40 && /^(combo\s*)?2\s*(giờ|gio|h)\b/i.test(t);
+          return t.length > 0 && t.length <= 60 && is2h(t);
         });
+
         if (!els.length) return null;
         els.sort((a, b) => a.innerText.length - b.innerText.length);
-        els[0].click();
-        return els[0].innerText.trim();
+        const chosen = els[0];
+        chosen.scrollIntoView({ behavior: 'instant', block: 'center' });
+        const rect = chosen.getBoundingClientRect();
+        return {
+          type: 'click',
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+          label: chosen.innerText.replace(/\s+/g, ' ').substring(0, 60)
+        };
       });
-      console.log('2. Chon khung goi:', clickedDuration || 'Mac dinh');
-      await page.waitForTimeout(2000);
 
-      // BUOC 3: Chon khung gio bat dau gan nhat dang kha dung
-      const clickedTimeSlot = await page.evaluate(() => {
-        const timeBtns = [...document.querySelectorAll('button, [role="button"], label')].filter(el => {
-          if (el.closest('footer, header, nav')) return false;
-          if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      const clickedDuration = await clickResolvedTarget(page, durationTarget);
+      console.log('2. Chon khung goi:', clickedDuration || 'Mac dinh / Khong thay nut 2h');
+      await page.waitForTimeout(2200);
+
+      // BUOC 3: Chon khung gio bat dau gan nhat con trong
+      const timeTarget = await page.evaluate(() => {
+        const isDisabledEl = (el) => {
+          if (el.disabled || el.getAttribute('aria-disabled') === 'true') return true;
           const cls = (el.className || '').toString().toLowerCase();
-          if (/disabled|opacity-50|cursor-not-allowed|line-through/.test(cls)) return false;
-          const r = el.getBoundingClientRect();
-          if (r.width === 0 || r.height === 0) return false;
-          const t = (el.innerText || '').trim();
-          return t.length <= 25 && /^\d{1,2}:\d{2}/.test(t);
-        });
+          if (/disabled|cursor-not-allowed|line-through|pointer-events-none/.test(cls)) return true;
+          const style = window.getComputedStyle(el);
+          if (style.pointerEvents === 'none' || parseFloat(style.opacity || '1') < 0.65) return true;
+          return false;
+        };
 
-        if (timeBtns.length > 0) {
-          const activeBtn = timeBtns.find(b => /active|selected|bg-amber|bg-orange|bg-green|bg-emerald|bg-primary/i.test(b.className || ''));
-          if (activeBtn) return `Dang chon san: ${activeBtn.innerText.trim()}`;
-          timeBtns[0].click();
-          return `Da bam gio: ${timeBtns[0].innerText.trim()}`;
-        }
-
-        const selects = [...document.querySelectorAll('select')].filter(s =>
-          [...s.options].some(o => /^\d{1,2}:\d{2}/.test(o.text.trim()))
-        );
-        if (selects.length > 0) {
-          const sel = selects[0];
-          const validOpt = [...sel.options].find(o => !o.disabled && /^\d{1,2}:\d{2}/.test(o.text.trim()));
+        for (const sel of document.querySelectorAll('select')) {
+          if (sel.closest('footer, header, nav')) continue;
+          const validOpt = [...sel.options].find(o => !o.disabled && /\b\d{1,2}:\d{2}\b/.test(o.text.trim()));
           if (validOpt) {
             sel.value = validOpt.value;
+            sel.dispatchEvent(new Event('input', { bubbles: true }));
             sel.dispatchEvent(new Event('change', { bubbles: true }));
-            return `Da chon select gio: ${validOpt.text.trim()}`;
+            return { type: 'select', label: `select: ${validOpt.text.trim()}` };
           }
         }
-        return 'Khong co nut chon gio rieng';
-      });
-      console.log('3. Gio dat:', clickedTimeSlot);
-      await page.waitForTimeout(2500);
 
-      // Cuon xuong khu vuc danh sach phong
-      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight * 0.7));
-      await page.waitForTimeout(1500);
-
-      // BUOC 4: Doc danh sach phong dang TRONG tren giao dien (bo 100% decor / trang tri)
-      const visibleRooms = await page.evaluate(() => {
-        const found = [];
-        const seenCards = new Set();
-
-        const isDecorText = (txt) => /decor|trang\s*trí|bóng\s*bay|hoa\s*tươi|nến\s*thơm|dịch\s*vụ\s*thêm|gói\s*thêm/i.test(txt);
-
-        // Thu lay cac diem neo la link /phong/ hoac nut "Dat ngay"
-        let anchors = [...document.querySelectorAll('a[href*="/phong/"], a[href*="/dat-phong/"][href*="/form"]')];
-        const bookButtons = [...document.querySelectorAll('button, a')].filter(el =>
-          !el.closest('footer, header, nav') && /^đặt\s*ngay$/i.test((el.innerText || '').trim())
-        );
-        anchors = [...anchors, ...bookButtons];
-
-        anchors.forEach(a => {
-          if (a.closest('footer, header, nav')) return;
-
-          let card = a.parentElement;
-          let depth = 0;
-          while (card && depth < 6) {
-            const cText = (card.innerText || '').trim();
-            const bookCount = [...card.querySelectorAll('button, a')].filter(el =>
-              /^đặt\s*ngay$/i.test((el.innerText || '').trim())
-            ).length;
-            const phongLinkCount = card.querySelectorAll('a[href*="/phong/"]').length;
-            if (cText.length >= 10 && cText.length < 900 && bookCount <= 1 && phongLinkCount <= 2) break;
-            card = card.parentElement;
-            depth++;
-          }
-          if (!card || seenCards.has(card)) return;
-          seenCards.add(card);
-
-          const text = (card.innerText || '').trim();
-          if (isDecorText(text)) return;
-
-          let roomName = '';
-          const h = card.querySelector('h2, h3, h4, h5');
-          if (h) roomName = (h.innerText || '').trim();
-          if (!roomName) {
-            const titleLink = [...card.querySelectorAll('a[href*="/phong/"]')]
-              .find(el => el.innerText.trim() && !/xem\s*phòng|đặt\s*ngay/i.test(el.innerText));
-            if (titleLink) roomName = titleLink.innerText.trim();
-          }
-          if (!roomName) {
-            const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-            roomName = lines.find(l =>
-              !/^(trống|bận|xem phòng|đặt ngay|mỹ tho\s*[·\-]|\d+\s*ảnh|tối đa|\d{2,3}[.,]\d{3})/i.test(l)
-            ) || '';
-          }
-          if (!roomName) {
-            const img = card.querySelector('img[alt]');
-            if (img && img.alt) roomName = img.alt.trim();
-          }
-
-          if (roomName && !isDecorText(roomName)) {
-            const isMarkedBusy = /bận|hết phòng|đã đặt|booked|unavailable|không khả dụng/i.test(text);
-            found.push({
-              name: roomName.substring(0, 80),
-              isMarkedBusy
-            });
-          }
+        const timeBtns = [...document.querySelectorAll('button, [role="button"], label')].filter(el => {
+          if (el.closest('footer, header, nav')) return false;
+          if (isDisabledEl(el)) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 20 || r.height < 20) return false;
+          const t = (el.innerText || '').trim();
+          return t.length <= 35 && /^\d{1,2}:\d{2}/.test(t);
         });
 
-        const unique = [];
-        const seen = new Set();
-        for (const r of found) {
-          const k = r.name.toLowerCase();
-          if (!seen.has(k)) {
-            seen.add(k);
-            unique.push(r);
-          }
+        if (!timeBtns.length) return null;
+
+        // Kiem tra co nut gio nao dang duoc chon san qua thuoc tinh chuan khong
+        const checked = timeBtns.find(b =>
+          b.getAttribute('aria-pressed') === 'true' ||
+          b.getAttribute('aria-selected') === 'true' ||
+          b.getAttribute('data-state') === 'checked' ||
+          !!b.querySelector('input:checked')
+        );
+        if (checked) {
+          return { type: 'click', alreadyActive: true, label: checked.innerText.replace(/\s+/g, ' ').trim() };
         }
-        return unique;
+
+        const chosen = timeBtns[0];
+        chosen.scrollIntoView({ behavior: 'instant', block: 'center' });
+        const rect = chosen.getBoundingClientRect();
+        return {
+          type: 'click',
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+          label: chosen.innerText.replace(/\s+/g, ' ').trim()
+        };
       });
 
-      const availableVisible = visibleRooms.filter(r => !r.isMarkedBusy);
-      console.log(`4. Hien thi ${availableVisible.length} phong TRONG:`, availableVisible.map(r => r.name).join(' | ') || '(Khong co phong trong)');
+      const clickedTime = await clickResolvedTarget(page, timeTarget);
+      console.log('3. Gio dat:', clickedTime || 'Khong co nut chon gio rieng');
+      await page.waitForTimeout(2800);
 
-      // BUOC 5: Doi chieu tung phong trong danh sach goc cua chi nhanh
-      branch.rooms.forEach(masterName => {
-        const isAvailable = availableVisible.some(v => isSameRoom(masterName, v.name));
-        const trangThai = isAvailable ? 'Trống' : 'Bận';
-        console.log(`   -> ${masterName}: ${trangThai}`);
+      // Cuon xuong khu vuc danh sach phong de dam bao giao dien da render het
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight * 0.65));
+      await page.waitForTimeout(1500);
+
+      // BUOC 4: Quet TRUC TIEP ten tung phong cua chi nhanh nay tren giao dien (bo qua decor/header/footer)
+      const scanResult = await page.evaluate((b) => {
+        const isDecorText = (txt) => /decor|trang\s*trí|bóng\s*bay|hoa\s*tươi|nến\s*thơm|gói\s*thêm/i.test(txt);
+        const isBusyText = (txt) => /hết\s*phòng|đã\s*đặt|đang\s*bận|không\s*khả\s*dụng|kín\s*lịch|booked|unavailable|\bbận\b/i.test(txt);
+        const isElDisabled = (el) => {
+          if (!el) return false;
+          if (el.disabled || el.getAttribute('aria-disabled') === 'true') return true;
+          const cls = (el.className || '').toString().toLowerCase();
+          if (/disabled|cursor-not-allowed|pointer-events-none|opacity-50|opacity-40/.test(cls)) return true;
+          const st = window.getComputedStyle(el);
+          if (st.pointerEvents === 'none' || parseFloat(st.opacity || '1') < 0.65) return true;
+          return false;
+        };
+
+        const compiled = b.rooms.map(r => ({
+          name: r.name,
+          regex: new RegExp(r.pattern, 'i')
+        }));
+
+        const statuses = {};
+
+        for (const room of compiled) {
+          const otherRegexes = compiled.filter(o => o.name !== room.name).map(o => o.regex);
+
+          // Cach A: Kiem tra trong <select> chon phong (neu co)
+          let foundInSelect = null;
+          for (const sel of document.querySelectorAll('select')) {
+            if (sel.closest('footer, header, nav')) continue;
+            const opt = [...sel.options].find(o => room.regex.test(o.text.trim()) && !isDecorText(o.text));
+            if (opt) {
+              const busy = opt.disabled || isBusyText(opt.text);
+              foundInSelect = { status: busy ? 'Bận' : 'Trống', evidence: `select: ${opt.text.trim()}` };
+              break;
+            }
+          }
+          if (foundInSelect) {
+            statuses[room.name] = foundInSelect;
+            continue;
+          }
+
+          // Cach B: Tim phan tu hien thi ten phong trong DOM (loai bo header/footer/decor)
+          const matches = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6, button, [role="button"], label, a, span, p, div, li')].filter(el => {
+            if (el.closest('footer, header, nav')) return false;
+            const rect = el.getBoundingClientRect();
+            if (rect.width < 10 || rect.height < 10) return false;
+            const t = (el.innerText || '').trim();
+            if (!t || t.length > 180) return false;
+            if (isDecorText(t)) return false;
+            if (!room.regex.test(t)) return false;
+            // Khong lay khoi chung chua nhieu ten phong cung luc
+            if (otherRegexes.some(rx => rx.test(t))) return false;
+            return true;
+          });
+
+          if (!matches.length) {
+            statuses[room.name] = { status: 'Bận', evidence: 'An khoi danh sach' };
+            continue;
+          }
+
+          // Chon phan tu gon nhat chua ten phong, sau do leo len the card bao tron rieng 1 phong do
+          matches.sort((a, bEl) => a.innerText.length - bEl.innerText.length);
+          let card = matches[0];
+          let parent = card.parentElement;
+          let depth = 0;
+          while (parent && depth < 5) {
+            if (parent.closest('footer, header, nav')) break;
+            const pText = (parent.innerText || '').trim();
+            if (pText.length > 650) break;
+            if (otherRegexes.some(rx => rx.test(pText))) break;
+            if (isDecorText(pText)) break;
+            card = parent;
+            parent = parent.parentElement;
+            depth++;
+          }
+
+          const cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
+          const btnInside = card.querySelector('button, [role="button"], input[type="radio"], input[type="checkbox"]');
+          const busy = isBusyText(cardText) || isElDisabled(card) || (btnInside && isElDisabled(btnInside));
+
+          statuses[room.name] = {
+            status: busy ? 'Bận' : 'Trống',
+            evidence: cardText.substring(0, 90)
+          };
+        }
+
+        // Trich mot doan ngan noi dung chinh cua trang de chan doan neu thay tat ca deu Ban
+        const mainEl = document.querySelector('main') || document.body;
+        const pageSnippet = (mainEl.innerText || '').replace(/\s+/g, ' ').trim().substring(0, 600);
+
+        return { statuses, pageSnippet };
+      }, branch);
+
+      let freeCount = 0;
+      branch.rooms.forEach(r => {
+        const info = scanResult.statuses[r.name] || { status: 'Bận', evidence: 'Khong ro' };
+        const isFree = info.status === 'Trống';
+        if (isFree) freeCount++;
+        console.log(`   -> ${r.name}: ${info.status} (${info.evidence})`);
+
         allRecords.push({
           thoi_gian: thoiGian,
           thang,
-          ten_phong: `[${branch.name}] ${masterName}`,
-          trang_thai: trangThai,
+          ten_phong: `[${branch.name}] ${r.name}`,
+          trang_thai: info.status,
           gia_phong: unitPrice,
-          doanh_thu: isAvailable ? 0 : unitPrice
+          doanh_thu: isFree ? 0 : unitPrice
         });
       });
+
+      console.log(`4. Tong ket [${branch.name}]: ${freeCount}/${branch.rooms.length} phong TRONG.`);
+      if (freeCount === 0) {
+        console.log(`   [Chan doan DOM ${branch.name}]: ${scanResult.pageSnippet}`);
+      }
+    }
+
+    if (apiLogs.length > 0) {
+      console.log('\n=== API JSON PHAT HIEN DUOC ===');
+      apiLogs.forEach(line => console.log('  ', line));
+    }
+
+    if (branchesClickedCount === 0) {
+      throw new Error('Khong bam duoc bat ky nut chi nhanh nao tren /dat-phong -> Dung lai de tranh ghi du lieu Ban ao len Google Sheets.');
     }
 
     console.log(`\nTong cong ghi nhan ${allRecords.length}/10 phong. Dang gui ve Google Sheets...`);
