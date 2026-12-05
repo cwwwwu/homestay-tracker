@@ -156,4 +156,264 @@ async function selectExactTimeSlot(page, lockedSlot) {
       return false;
     };
 
-    const slotRegex =
+    const slotRegex = new RegExp('^0?' + slot.replace(/^0/, '') + '\\b');
+
+    for (const sel of document.querySelectorAll('select')) {
+      if (sel.closest('footer, header, nav')) continue;
+      const timeOpts = [...sel.options].filter(o => /^\d{1,2}:\d{2}/.test(o.text.trim()));
+      if (!timeOpts.length) continue;
+
+      const exactOpt = timeOpts.find(o => slotRegex.test(o.text.trim()));
+      if (!exactOpt) return { status: 'missing_busy', totalSlots: timeOpts.length };
+      if (exactOpt.disabled) return { status: 'disabled_busy', label: exactOpt.text.trim() };
+
+      sel.value = exactOpt.value;
+      sel.dispatchEvent(new Event('input', { bubbles: true }));
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return { status: 'selected', type: 'select', label: `select: ${exactOpt.text.trim()}` };
+    }
+
+    const allTimeBtns = [...document.querySelectorAll('button, [role="button"], label')].filter(el => {
+      if (el.closest('footer, header, nav')) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 20) return false;
+      const t = (el.innerText || '').trim();
+      return t.length <= 35 && /^\d{1,2}:\d{2}/.test(t);
+    });
+
+    if (!allTimeBtns.length) {
+      return { status: 'no_time_picker' };
+    }
+
+    const exactBtn = allTimeBtns.find(el => slotRegex.test((el.innerText || '').trim()));
+    if (!exactBtn) {
+      return { status: 'missing_busy', totalSlots: allTimeBtns.length };
+    }
+
+    if (isDisabledEl(exactBtn)) {
+      return { status: 'disabled_busy', label: exactBtn.innerText.replace(/\s+/g, ' ').trim() };
+    }
+
+    exactBtn.scrollIntoView({ behavior: 'instant', block: 'center' });
+    const rect = exactBtn.getBoundingClientRect();
+    return {
+      status: 'selected',
+      type: 'click',
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+      label: exactBtn.innerText.replace(/\s+/g, ' ').trim()
+    };
+  }, lockedSlot);
+
+  if (result.status === 'selected' && result.type === 'click') {
+    await page.mouse.click(result.x, result.y);
+  }
+  return result;
+}
+
+(async () => {
+  const WEBHOOK_URL = (process.env.WEBHOOK_URL || '').trim();
+  if (!WEBHOOK_URL) {
+    console.error('LOI: Chua cai dat Secret WEBHOOK_URL.');
+    process.exit(1);
+  }
+
+  let browser;
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      args: ['--no-sandbox', '--disable-setuid-sandbox']
+    });
+
+    const context = await browser.newContext({
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      locale: 'vi-VN',
+      timezoneId: 'Asia/Ho_Chi_Minh',
+      viewport: { width: 1366, height: 900 }
+    });
+
+    const page = await context.newPage();
+
+    // Tinh moc gio dong bo theo gio Viet Nam (UTC+7)
+    // Tu dong chot gio chan ke tiep cho ca 3 chi nhanh (vi du 11:30 -> khoa chung moc 12:00)
+    const nowVN = new Date(Date.now() + 7 * 3600 * 1000);
+    const ngay = nowVN.toISOString().substring(0, 10);
+    const thang = ngay.substring(0, 7);
+    const dayOfWeek = nowVN.getUTCDay();
+    const curHour = nowVN.getUTCHours();
+    const curMin = nowVN.getUTCMinutes();
+
+    const targetHour = curHour < 23 ? curHour + 1 : 23;
+    const lockedSlot = `${pad2(targetHour)}:00`;
+    const thoiGian = `${ngay} ${lockedSlot}`;
+
+    console.log(`Gio VN hien tai: ${ngay} ${pad2(curHour)}:${pad2(curMin)} -> CHOT MOC DONG BO: ${thoiGian}`);
+
+    await page.goto('https://cohaihomestaymytho.com/dat-phong', {
+      waitUntil: 'domcontentloaded',
+      timeout: 60000
+    });
+    await page.waitForTimeout(4500);
+
+    const allRecords = [];
+    let branchesClickedCount = 0;
+
+    for (const branch of BRANCHES) {
+      const isWeekend = branch.weekendDays.includes(dayOfWeek);
+      const unitPrice = isWeekend ? branch.price2h.weekend : branch.price2h.weekday;
+
+      console.log(`\n=== ${branch.name} | Moc ${lockedSlot} | Gia 2h: ${unitPrice}đ ===`);
+
+      const clickedBranch = await selectBranchOnPage(page, branch);
+      if (clickedBranch) branchesClickedCount++;
+      console.log('1. Chon chi nhanh:', clickedBranch || 'KHONG TIM THAY');
+      await page.waitForTimeout(2000);
+
+      const clickedDuration = await select2hDuration(page);
+      console.log('2. Chon khung goi:', clickedDuration || 'Mac dinh');
+      await page.waitForTimeout(2000);
+
+      const slotResult = await selectExactTimeSlot(page, lockedSlot);
+      console.log(`3. Chon dung moc ${lockedSlot}:`, JSON.stringify(slotResult));
+
+      if (slotResult.status === 'disabled_busy' || slotResult.status === 'missing_busy') {
+        branch.rooms.forEach(r => {
+          console.log(`   -> ${r.name}: Bận (Khung ${lockedSlot} da kin)`);
+          allRecords.push({
+            thoi_gian: thoiGian,
+            thang,
+            ten_phong: `[${branch.name}] ${r.name}`,
+            trang_thai: 'Bận',
+            gia_phong: unitPrice,
+            doanh_thu: unitPrice
+          });
+        });
+        continue;
+      }
+
+      await page.waitForTimeout(2800);
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight * 0.65));
+      await page.waitForTimeout(1500);
+
+      const statuses = await page.evaluate((b) => {
+        const isDecorText = (txt) => /decor|trang\s*trí|bóng\s*bay|hoa\s*tươi|nến\s*thơm|gói\s*thêm/i.test(txt);
+        const isBusyText = (txt) => /hết\s*phòng|đã\s*đặt|đang\s*bận|không\s*khả\s*dụng|kín\s*lịch|booked|unavailable|\bbận\b/i.test(txt);
+        const isElDisabled = (el) => {
+          if (!el) return false;
+          if (el.disabled || el.getAttribute('aria-disabled') === 'true') return true;
+          const cls = (el.className || '').toString().toLowerCase();
+          if (/disabled|cursor-not-allowed|pointer-events-none|opacity-50|opacity-40/.test(cls)) return true;
+          const st = window.getComputedStyle(el);
+          if (st.pointerEvents === 'none' || parseFloat(st.opacity || '1') < 0.65) return true;
+          return false;
+        };
+
+        const compiled = b.rooms.map(r => ({ name: r.name, regex: new RegExp(r.pattern, 'i') }));
+        const out = {};
+
+        for (const room of compiled) {
+          const otherRegexes = compiled.filter(o => o.name !== room.name).map(o => o.regex);
+
+          let foundInSelect = null;
+          for (const sel of document.querySelectorAll('select')) {
+            if (sel.closest('footer, header, nav')) continue;
+            const opt = [...sel.options].find(o => room.regex.test(o.text.trim()) && !isDecorText(o.text));
+            if (opt) {
+              const busy = opt.disabled || isBusyText(opt.text);
+              foundInSelect = { status: busy ? 'Bận' : 'Trống', evidence: `select: ${opt.text.trim()}` };
+              break;
+            }
+          }
+          if (foundInSelect) {
+            out[room.name] = foundInSelect;
+            continue;
+          }
+
+          const matches = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6, button, [role="button"], label, a, span, p, div, li')].filter(el => {
+            if (el.closest('footer, header, nav')) return false;
+            const rect = el.getBoundingClientRect();
+            if (rect.width < 10 || rect.height < 10) return false;
+            const t = (el.innerText || '').trim();
+            if (!t || t.length > 180) return false;
+            if (isDecorText(t)) return false;
+            if (!room.regex.test(t)) return false;
+            if (otherRegexes.some(rx => rx.test(t))) return false;
+            return true;
+          });
+
+          if (!matches.length) {
+            out[room.name] = { status: 'Bận', evidence: 'An khoi danh sach' };
+            continue;
+          }
+
+          matches.sort((a, bEl) => a.innerText.length - bEl.innerText.length);
+          let card = matches[0];
+          let parent = card.parentElement;
+          let depth = 0;
+          while (parent && depth < 5) {
+            if (parent.closest('footer, header, nav')) break;
+            const pText = (parent.innerText || '').trim();
+            if (pText.length > 650) break;
+            if (otherRegexes.some(rx => rx.test(pText))) break;
+            if (isDecorText(pText)) break;
+            card = parent;
+            parent = parent.parentElement;
+            depth++;
+          }
+
+          const cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
+          const btnInside = card.querySelector('button, [role="button"], input[type="radio"], input[type="checkbox"]');
+          const busy = isBusyText(cardText) || isElDisabled(card) || (btnInside && isElDisabled(btnInside));
+
+          out[room.name] = {
+            status: busy ? 'Bận' : 'Trống',
+            evidence: cardText.substring(0, 90)
+          };
+        }
+        return out;
+      }, branch);
+
+      branch.rooms.forEach(r => {
+        const info = statuses[r.name] || { status: 'Bận', evidence: 'Khong ro' };
+        const isFree = info.status === 'Trống';
+        console.log(`   -> ${r.name}: ${info.status} (${info.evidence})`);
+
+        allRecords.push({
+          thoi_gian: thoiGian,
+          thang,
+          ten_phong: `[${branch.name}] ${r.name}`,
+          trang_thai: info.status,
+          gia_phong: unitPrice,
+          doanh_thu: isFree ? 0 : unitPrice
+        });
+      });
+    }
+
+    if (branchesClickedCount === 0) {
+      throw new Error('Khong bam duoc nut chi nhanh nao -> Dung lai de tranh ghi du lieu sai.');
+    }
+
+    console.log(`\nDang gui ${allRecords.length} dong (moc ${thoiGian}) ve Google Sheets...`);
+    const res = await fetch(WEBHOOK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      redirect: 'follow',
+      body: JSON.stringify({ records: allRecords })
+    });
+
+    const resText = await res.text();
+    console.log('Trang thai Google Sheets:', res.status, resText.substring(0, 200));
+
+    if (!res.ok || resText.includes('<!DOCTYPE html>')) {
+      throw new Error(`Loi gui Google Sheets: HTTP ${res.status}`);
+    }
+
+    console.log('HOAN THANH!');
+  } catch (err) {
+    console.error('LOI CHI TIET:', err.message);
+    process.exitCode = 1;
+  } finally {
+    if (browser) await browser.close();
+  }
+})();
+// === HET FILE SCRAPER.JS ===
