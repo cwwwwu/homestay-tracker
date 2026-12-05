@@ -18,7 +18,12 @@ jobs:
           npm init -y
           npm install playwright
           npx playwright install --with-deps chromium
-      - name: Run Scraper
+      - name: Run Scraper Co Hai
         env:
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
         run: node scraper.js
+      - name: Run Scraper May Homestay
+        if: always()
+        env:
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+        run: node scraper_may.js
