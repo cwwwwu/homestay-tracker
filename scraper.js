@@ -1,7 +1,7 @@
 const { chromium } = require('playwright');
 
 // =========================================================================
-// DANH SACH GOC 10 PHONG & GIA DU PHONG (UUTIEN DOC GIA TRUC TIEP TREN WEB)
+// DANH SACH GOC 10 PHONG & GIA DU PHONG (UU TIEN DOC GIA TRUC TIEP TREN WEB)
 // Quy uoc ngay JS (getUTCDay): 0 = CN, 1 = T2, ..., 5 = T6, 6 = T7
 // =========================================================================
 const BRANCHES = [
@@ -53,7 +53,7 @@ function pad2(n) {
 
 async function selectPackage(page, isOvernight) {
   const target = await page.evaluate((overnight) => {
-    const norm = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+    const norm = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd').replace(/\s+/g, ' ').trim();
     const isMatch = (t) => {
       const nt = norm(t);
       return overnight ? /^qua\s*dem(?:\s|$)/.test(nt) : /^2\s*gio(?:\s|$)/.test(nt);
@@ -80,7 +80,6 @@ async function selectPackage(page, isOvernight) {
     const rect = chosen.getBoundingClientRect();
     const rawText = chosen.innerText.replace(/\s+/g, ' ').trim();
 
-    // Doc gia live ngay tren nut goi (vi du: "2 gio tu 349K" -> 349000)
     let livePrice = null;
     const mK = rawText.match(/(\d{2,4})\s*k\b/i);
     if (mK) livePrice = parseInt(mK[1], 10) * 1000;
@@ -104,12 +103,14 @@ async function selectPackage(page, isOvernight) {
 
 async function selectExactTimeSlot(page, lockedSlot, isOvernight) {
   const result = await page.evaluate(({ slot, overnight }) => {
+    // Chi kiem tra trang thai khoa that cua trinh duyet (khong bat nham class Tailwind disabled:...)
     const isDisabledEl = (el) => {
-      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return true;
-      const cls = (el.className || '').toString().toLowerCase();
-      if (/disabled|cursor-not-allowed|line-through|pointer-events-none/.test(cls)) return true;
+      if (!el) return false;
+      if (el.disabled === true || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return true;
       const st = window.getComputedStyle(el);
-      if (st.pointerEvents === 'none' || parseFloat(st.opacity || '1') < 0.65) return true;
+      if (st.pointerEvents === 'none' || st.cursor === 'not-allowed') return true;
+      if (parseFloat(st.opacity || '1') < 0.65) return true;
+      if ((st.textDecorationLine || '').includes('line-through')) return true;
       return false;
     };
 
@@ -126,7 +127,6 @@ async function selectExactTimeSlot(page, lockedSlot, isOvernight) {
     const slotRegex = new RegExp('^0?' + slot.replace(/^0/, '') + '$');
     let chosen = allTimeBtns.find(el => slotRegex.test((el.innerText || '').trim()));
 
-    // Neu dang o goi Qua dem ma khong co dung gio, lay moc kha dung dau tien (21:00 - 24:00)
     if (!chosen && overnight) {
       chosen = allTimeBtns.find(el => !isDisabledEl(el));
     }
@@ -160,7 +160,7 @@ async function selectExactTimeSlot(page, lockedSlot, isOvernight) {
 
 async function readBranchCardAndClick(page, branch, shouldClick) {
   const info = await page.evaluate((b) => {
-    const norm = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+    const norm = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd').replace(/\s+/g, ' ').trim();
     const kws = b.keywords.map(norm);
     const exKws = b.excludeKeywords.map(norm);
 
@@ -178,7 +178,6 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
 
     if (!candidates.length) return null;
 
-    // Uu tien dung the nut chi nhanh co chua nhan "Con X" hoac "Het"
     candidates.sort((a, bEl) => {
       const na = norm(a.innerText);
       const nb = norm(bEl.innerText);
@@ -239,7 +238,6 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
 
     const page = await context.newPage();
 
-    // Tinh moc gio dong bo theo gio Viet Nam (UTC+7)
     const nowVN = new Date(Date.now() + 7 * 3600 * 1000);
     const ngay = nowVN.toISOString().substring(0, 10);
     const thang = ngay.substring(0, 7);
@@ -250,7 +248,6 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
     const targetHour = curHour < 23 ? curHour + 1 : 23;
     const lockedSlot = `${pad2(targetHour)}:00`;
     const thoiGian = `${ngay} ${lockedSlot}`;
-    // Goi 2 gio chi tra kip truoc 22:00 (gio vao muon nhat 20:00) -> Tu 21:00 chuyen sang kiem tra goi Qua dem
     const isOvernightMode = targetHour >= 21;
 
     console.log(`Gio VN hien tai: ${ngay} ${pad2(curHour)}:${pad2(curMin)} -> CHOT MOC DONG BO: ${thoiGian} (${isOvernightMode ? 'Goi Qua dem' : 'Goi 2 gio'})`);
@@ -261,7 +258,6 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
     });
     await page.waitForTimeout(4500);
 
-    // BUOC 1: Chon dung goi & dung moc gio dong bo truoc de cot "1 Chi nhanh" cap nhat nhan Con X / Het
     const initPkg = await selectPackage(page, isOvernightMode);
     console.log('Khoi tao goi:', initPkg ? initPkg.label : 'Khong thay nut goi');
     await page.waitForTimeout(1800);
@@ -279,18 +275,15 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
         ? (isWeekend ? branch.priceOvernight.weekend : branch.priceOvernight.weekday)
         : (isWeekend ? branch.price2h.weekend : branch.price2h.weekday);
 
-      // Bam chon chi nhanh va doc nhan "Con X" / "Het" ngay tren the chi nhanh
       const branchInfo = await readBranchCardAndClick(page, branch, true);
       if (branchInfo) branchesFoundCount++;
       await page.waitForTimeout(2200);
 
-      // Dam bao dung goi & dung moc gio cho chi nhanh nay va doc gia live (neu co)
       const pkgInfo = await selectPackage(page, isOvernightMode);
       await page.waitForTimeout(1200);
       const slotInfo = await selectExactTimeSlot(page, lockedSlot, isOvernightMode);
       await page.waitForTimeout(2200);
 
-      // Doc lai nhan "Con X" / "Het" sau khi da chot gio
       const refreshedBadge = await readBranchCardAndClick(page, branch, false);
       const badgeFree = (refreshedBadge && refreshedBadge.badgeFreeCount !== null)
         ? refreshedBadge.badgeFreeCount
@@ -301,10 +294,11 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
         : fallbackPrice;
 
       console.log(`\n=== ${branch.name} | Moc ${lockedSlot} | Gia: ${unitPrice}đ | Badge web: ${badgeFree === null ? 'Khong ro' : (badgeFree === 0 ? 'Hết' : 'Còn ' + badgeFree)} ===`);
+      console.log('   Slot status:', JSON.stringify(slotInfo));
       console.log('   The chi nhanh:', refreshedBadge ? refreshedBadge.rawText : (branchInfo ? branchInfo.rawText : 'KHONG THAY'));
 
-      // TRUONG HOP 1: Web ghi ro "Het" (0 phong trong) -> Chac chan 100% tat ca phong deu BAN
-      if (badgeFree === 0 || slotInfo.status === 'disabled_busy') {
+      // Chi coi la het phong khi badge web bao "Het" (0), khong de slotStatus ghi de khi web bao "Con X"
+      if (badgeFree === 0 || (badgeFree === null && slotInfo.status === 'disabled_busy')) {
         branch.rooms.forEach(r => {
           console.log(`   -> ${r.name}: Bận (Web báo Hết)`);
           allRecords.push({
@@ -319,12 +313,10 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
         continue;
       }
 
-      // TRUONG HOP 2: Web bao "Con X" -> Cuon xuong doc chi tiet ten phong dang TRONG o phia duoi khung dat phong
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight * 0.55));
       await page.waitForTimeout(1800);
 
       const domCheck = await page.evaluate((b) => {
-        // Tim vi tri day cua thanh "GIO VAO ... GIO RA DU KIEN" de chi quet danh sach phong phia duoi
         let panelBottom = 350;
         const barEl = [...document.querySelectorAll('div, section, p, span')].find(el => {
           const t = (el.innerText || '').trim();
@@ -339,7 +331,6 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
 
         const compiled = b.rooms.map(r => ({ name: r.name, regex: new RegExp(r.pattern, 'i') }));
         const freeNames = [];
-        const debugHits = [];
 
         for (const room of compiled) {
           const otherRegexes = compiled.filter(o => o.name !== room.name).map(o => o.regex);
@@ -376,44 +367,29 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
           }
 
           const cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
-          // Chi kiem tra nut chon/dat phong (khong bat nham nut mui ten truot anh)
           const actionBtn = [...card.querySelectorAll('button, a')].find(btn =>
             /chọn|đặt|tiếp|book/i.test((btn.innerText || '').trim())
           );
-          const actionDisabled = actionBtn && (actionBtn.disabled || actionBtn.getAttribute('aria-disabled') === 'true');
+          const actionDisabled = actionBtn && (actionBtn.disabled === true || actionBtn.hasAttribute('disabled') || actionBtn.getAttribute('aria-disabled') === 'true');
 
           const isBusy = isExplicitBusy(cardText) || actionDisabled;
-          debugHits.push(`${room.name}:${isBusy ? 'Ban' : 'Trong'}(${cardText.substring(0, 50)})`);
           if (!isBusy) freeNames.push(room.name);
         }
 
-        // Lay doan text ngan phia duoi panel de chan doan neu ten phong tren web khac du kien
-        const belowTexts = [...document.querySelectorAll('h2, h3, h4, h5')]
-          .filter(el => !el.closest('footer, header, nav') && (el.getBoundingClientRect().top + window.scrollY) >= panelBottom - 10)
-          .map(el => (el.innerText || '').replace(/\s+/g, ' ').trim())
-          .filter(Boolean)
-          .slice(0, 12);
-
-        return { freeNames, debugHits, belowTexts };
+        return { freeNames };
       }, branch);
 
       console.log('   DOM khop phong trong:', domCheck.freeNames.join(', ') || '(Chua khop ten phong)');
-      if (domCheck.freeNames.length === 0 && badgeFree > 0) {
-        console.log('   Tieu de phia duoi khung dat phong:', domCheck.belowTexts.join(' | '));
-      }
 
-      // DOI CHIEU CHUAN VOI NHAN "CON X" CUA WEB DE KHONG BAO GIO SAI TONG SO PHONG TRONG/BAN
       const finalFreeSet = new Set(domCheck.freeNames);
 
       if (badgeFree !== null) {
-        // Neu DOM doc duoc it hon so "Con X" tren web (do khac ten phong), tu bu cho du dung X phong Trong
         if (finalFreeSet.size < badgeFree) {
           for (const r of branch.rooms) {
             if (finalFreeSet.size >= badgeFree) break;
             if (!finalFreeSet.has(r.name)) finalFreeSet.add(r.name);
           }
         }
-        // Neu DOM doc duoc nhieu hon so "Con X", chi giu dung X phong dau tien
         if (finalFreeSet.size > badgeFree) {
           const trimmed = [...finalFreeSet].slice(0, badgeFree);
           finalFreeSet.clear();
