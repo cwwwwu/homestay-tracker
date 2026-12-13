@@ -51,6 +51,11 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
+function normTime(t) {
+  const m = String(t || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  return m ? `${pad2(parseInt(m[1], 10))}:${m[2]}` : '';
+}
+
 async function selectPackage(page, isOvernight) {
   const target = await page.evaluate((overnight) => {
     const norm = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd').replace(/\s+/g, ' ').trim();
@@ -128,7 +133,11 @@ async function selectExactTimeSlot(page, lockedSlot, isOvernight) {
     let chosen = allTimeBtns.find(el => slotRegex.test((el.innerText || '').trim()));
 
     if (!chosen && overnight) {
-      chosen = allTimeBtns.find(el => !isDisabledEl(el));
+      const eveningBtns = allTimeBtns.filter(el => {
+        const m = (el.innerText || '').trim().match(/^(\d{1,2}):\d{2}$/);
+        return m && parseInt(m[1], 10) >= 21;
+      });
+      chosen = eveningBtns.reverse().find(el => !isDisabledEl(el));
     }
 
     if (!chosen) {
@@ -156,6 +165,56 @@ async function selectExactTimeSlot(page, lockedSlot, isOvernight) {
     await page.mouse.click(result.x, result.y);
   }
   return result;
+}
+
+// Doc lai GIO VAO thuc te tren web de phat hien khi web tu nhay sang khung gio muon hon
+async function readActualSelectedTime(page) {
+  return await page.evaluate(() => {
+    const pad = (n) => String(n).padStart(2, '0');
+    const normalizeT = (s) => {
+      const m = String(s || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+      return m ? `${pad(parseInt(m[1], 10))}:${m[2]}` : '';
+    };
+
+    const bodyText = document.body.innerText || '';
+    const mBar = bodyText.match(/giờ\s*vào[\s\n:]*(\d{1,2}:\d{2})/i);
+    const barTime = mBar ? normalizeT(mBar[1]) : '';
+
+    let activeBtnTime = '';
+    const timeBtns = [...document.querySelectorAll('button, [role="button"], label')].filter(el => {
+      if (el.closest('footer, header, nav')) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 20) return false;
+      const t = (el.innerText || '').trim();
+      return t.length <= 20 && /^\d{1,2}:\d{2}$/.test(t);
+    });
+
+    for (const btn of timeBtns) {
+      if (btn.disabled === true || btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') continue;
+      if (btn.getAttribute('aria-pressed') === 'true' || btn.getAttribute('aria-selected') === 'true') {
+        activeBtnTime = normalizeT(btn.innerText);
+        break;
+      }
+      const bg = window.getComputedStyle(btn).backgroundColor || '';
+      const rgb = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
+      if (rgb) {
+        const alpha = rgb[4] !== undefined ? parseFloat(rgb[4]) : 1;
+        const r = parseInt(rgb[1], 10);
+        const g = parseInt(rgb[2], 10);
+        const b = parseInt(rgb[3], 10);
+        if (alpha > 0.5 && (r < 180 || g < 180 || b < 180)) {
+          activeBtnTime = normalizeT(btn.innerText);
+          break;
+        }
+      }
+    }
+
+    return {
+      actualTime: barTime || activeBtnTime,
+      barTime,
+      activeBtnTime
+    };
+  });
 }
 
 async function readBranchCardAndClick(page, branch, shouldClick) {
@@ -284,6 +343,13 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
       const slotInfo = await selectExactTimeSlot(page, lockedSlot, isOvernightMode);
       await page.waitForTimeout(2200);
 
+      const timeCheck = await readActualSelectedTime(page);
+      const expectedSlot = slotInfo.label || lockedSlot;
+      const didAutoJump = Boolean(
+        timeCheck.actualTime &&
+        normTime(timeCheck.actualTime) !== normTime(expectedSlot)
+      );
+
       const refreshedBadge = await readBranchCardAndClick(page, branch, false);
       const badgeFree = (refreshedBadge && refreshedBadge.badgeFreeCount !== null)
         ? refreshedBadge.badgeFreeCount
@@ -294,13 +360,23 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
         : fallbackPrice;
 
       console.log(`\n=== ${branch.name} | Moc ${lockedSlot} | Gia: ${unitPrice}đ | Badge web: ${badgeFree === null ? 'Khong ro' : (badgeFree === 0 ? 'Hết' : 'Còn ' + badgeFree)} ===`);
-      console.log('   Slot status:', JSON.stringify(slotInfo));
+      console.log('   Slot status:', JSON.stringify(slotInfo), '| Gio vao thuc te:', JSON.stringify(timeCheck));
       console.log('   The chi nhanh:', refreshedBadge ? refreshedBadge.rawText : (branchInfo ? branchInfo.rawText : 'KHONG THAY'));
 
-      // Chi coi la het phong khi badge web bao "Het" (0), khong de slotStatus ghi de khi web bao "Con X"
-      if (badgeFree === 0 || (badgeFree === null && slotInfo.status === 'disabled_busy')) {
+      // Neu web bao Het, hoac khung gio muc tieu bi khoa/mat, hoac web tu nhay sang gio khac -> tat ca phong chi nhanh nay deu Ban
+      const isSlotUnavailable =
+        badgeFree === 0 ||
+        slotInfo.status === 'disabled_busy' ||
+        slotInfo.status === 'not_in_list' ||
+        didAutoJump;
+
+      if (isSlotUnavailable) {
+        const reason = didAutoJump
+          ? `Web tự nhảy sang ${timeCheck.actualTime} (khung ${lockedSlot} đã kín)`
+          : (badgeFree === 0 ? 'Web báo Hết' : `Khung ${lockedSlot} không khả dụng (${slotInfo.status})`);
+
         branch.rooms.forEach(r => {
-          console.log(`   -> ${r.name}: Bận (Web báo Hết)`);
+          console.log(`   -> ${r.name}: Bận (${reason})`);
           allRecords.push({
             thoi_gian: thoiGian,
             thang,
