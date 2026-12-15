@@ -281,6 +281,25 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
     process.exit(1);
   }
 
+  const nowVN = new Date(Date.now() + 7 * 3600 * 1000);
+  const ngay = nowVN.toISOString().substring(0, 10);
+  const thang = ngay.substring(0, 7);
+  const dayOfWeek = nowVN.getUTCDay();
+  const curHour = nowVN.getUTCHours();
+  const curMin = nowVN.getUTCMinutes();
+
+  const targetHour = curHour < 23 ? curHour + 1 : 23;
+  const lockedSlot = `${pad2(targetHour)}:00`;
+  const thoiGian = `${ngay} ${lockedSlot}`;
+
+  // Sau 21h chi quet Qua dem 2 lan (21h/23h hoac 22h/23h), tam nghi khung 00:00 - 06:59 den 07:00 sang moi quet lai
+  if (targetHour < 7) {
+    console.log(`Gio VN: ${ngay} ${pad2(curHour)}:${pad2(curMin)} (Moc ${lockedSlot}) -> Tam nghi khung 00:00-06:59, den 07:00 sang moi quet lai.`);
+    process.exit(0);
+  }
+
+  const isOvernightMode = targetHour >= 21;
+
   let browser;
   try {
     browser = await chromium.launch({
@@ -296,18 +315,6 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
     });
 
     const page = await context.newPage();
-
-    const nowVN = new Date(Date.now() + 7 * 3600 * 1000);
-    const ngay = nowVN.toISOString().substring(0, 10);
-    const thang = ngay.substring(0, 7);
-    const dayOfWeek = nowVN.getUTCDay();
-    const curHour = nowVN.getUTCHours();
-    const curMin = nowVN.getUTCMinutes();
-
-    const targetHour = curHour < 23 ? curHour + 1 : 23;
-    const lockedSlot = `${pad2(targetHour)}:00`;
-    const thoiGian = `${ngay} ${lockedSlot}`;
-    const isOvernightMode = targetHour >= 21;
 
     console.log(`Gio VN hien tai: ${ngay} ${pad2(curHour)}:${pad2(curMin)} -> CHOT MOC DONG BO: ${thoiGian} (${isOvernightMode ? 'Goi Qua dem' : 'Goi 2 gio'})`);
 
