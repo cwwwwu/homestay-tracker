@@ -485,7 +485,10 @@ async function readBranchCardAndClick(page, branch, shouldClick) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       redirect: 'follow',
-      body: JSON.stringify({ records: allRecords })
+      body: JSON.stringify({
+        sheetName: 'Trang tính1',
+        records: allRecords
+      })
     });
 
     const resText = await res.text();
